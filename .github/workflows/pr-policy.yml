@@ -1,0 +1,54 @@
+name: Contribution checks
+on:
+  pull_request:
+    branches: [dev, main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  route:
+    name: Branch policy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check source and destination
+        shell: bash
+        env:
+          SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+        run: |
+          set -eu
+          slug='[a-z0-9]+(-[a-z0-9]+)*'
+          work="^(feat|fix|docs|chore|refactor|perf|test|ci|build|style|revert)/$slug$"
+          hotfix="^hotfix/$slug$"
+          if [[ "$GITHUB_BASE_REF" == dev && "$GITHUB_HEAD_REF" =~ $work ]]; then
+            exit 0
+          fi
+          if [[ "$GITHUB_BASE_REF" == main && "$SOURCE_REPO" == "$GITHUB_REPOSITORY" ]]; then
+            if [[ "$GITHUB_HEAD_REF" =~ $hotfix ]]; then exit 0; fi
+            if [[ "$GITHUB_HEAD_REF" == dev && "$AUTHOR_TYPE" == User ]]; then exit 0; fi
+          fi
+          echo "::error::Use type/lowercase-slug into dev, or local dev (manual release) or hotfix/lowercase-slug into main. See CONTRIBUTING.md."
+          exit 1
+  quality:
+    name: Contribution quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check introduced whitespace and conflict markers
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: git diff --check "$BASE" HEAD
+      - name: Check the web application
+        run: |
+          if [[ -f package.json ]] || git ls-files | grep -E '\.(ts|tsx|jsx|js)$' >/dev/null; then
+            npm ci
+            npm run lint
+            npm run typecheck
+            npm test
+            npm run build
+          else
+            echo 'No web source yet. Only repository checks apply.'
+          fi
